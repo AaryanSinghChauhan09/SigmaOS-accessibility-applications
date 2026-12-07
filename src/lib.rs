@@ -1,246 +1,231 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-accessibility-applications: accessibility applications component model.
+//! SigmaOS-accessibility-applications: real assistive-technology
+//! application management.
 //!
-//! Real implementation: applicationss, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Reads/writes GNOME a11y gsettings keys
+//! (`org.gnome.desktop.a11y.applications`) and detects installed
+//! AT tools (orca, onboard, xmag, emacspeak). Mirrors the
+//! freedesktop/GNOME a11y conventions.
+//!
+//! Env overrides (tests):
+//!   SIGMAOS_GSETTINGS  — gsettings binary (default `gsettings`)
+//!   SIGMAOS_WHICH_DIRS — colon-separated PATH-like dirs to scan
+//!                        for AT binaries (default $PATH)
 
-use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
+use std::process::Command;
 
+const SCHEMA: &str = "org.gnome.desktop.a11y.applications";
+
+/// A known assistive-technology tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Applications {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+pub struct AtTool {
+    pub id: &'static str,
+    pub binary: &'static str,
+    pub description: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
+/// Registry of AT tools we know how to detect.
+pub const AT_TOOLS: &[AtTool] = &[
+    AtTool {
+        id: "screen-reader",
+        binary: "orca",
+        description: "GNOME Orca screen reader",
+    },
+    AtTool {
+        id: "screen-keyboard",
+        binary: "onboard",
+        description: "Onboard on-screen keyboard",
+    },
+    AtTool {
+        id: "screen-magnifier",
+        binary: "xmag",
+        description: "X magnifier",
+    },
+    AtTool {
+        id: "emacspeak",
+        binary: "emacspeak",
+        description: "Emacspeak speech output",
+    },
+];
 
 #[derive(Debug)]
-pub enum AccessibilityApplicationsError {
-    EmptyApplicationsName,
-    DuplicateApplications(String),
-    EmptyEventSubject,
+pub enum AtError {
     Io(std::io::Error),
-    CorruptLine(usize),
+    Gsettings(String),
+    InvalidKey(String),
 }
 
-impl fmt::Display for AccessibilityApplicationsError {
+impl fmt::Display for AtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyApplicationsName => write!(f, "applications name must not be empty"),
-            Self::DuplicateApplications(id) => write!(f, "duplicate applications {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Gsettings(m) => write!(f, "gsettings: {m}"),
+            Self::InvalidKey(k) => write!(f, "unknown a11y key: {k}"),
         }
     }
 }
 
-impl std::error::Error for AccessibilityApplicationsError {}
+impl std::error::Error for AtError {}
 
-pub struct AccessibilityApplications {
-    pub name: String,
-    applicationss: BTreeMap<String, Applications>,
-    events: BTreeMap<String, Event>,
+impl From<std::io::Error> for AtError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
 }
 
-impl AccessibilityApplications {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            applicationss: BTreeMap::new(),
-            events: BTreeMap::new(),
+fn gs_bin() -> String {
+    std::env::var("SIGMAOS_GSETTINGS").unwrap_or_else(|_| "gsettings".into())
+}
+
+/// Run `gsettings get SCHEMA KEY`, returning trimmed stdout.
+fn gsettings_get(key: &str) -> Result<String, AtError> {
+    let out = Command::new(gs_bin()).args(["get", SCHEMA, key]).output()?;
+    if !out.status.success() {
+        return Err(AtError::Gsettings(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Run `gsettings set SCHEMA KEY VALUE`.
+pub fn gsettings_set(key: &str, value: &str) -> Result<(), AtError> {
+    let out = Command::new(gs_bin())
+        .args(["set", SCHEMA, key, value])
+        .output()?;
+    if !out.status.success() {
+        return Err(AtError::Gsettings(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Parse a gsettings boolean output (`true`/`false`).
+pub fn parse_bool(s: &str) -> Option<bool> {
+    match s.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Known boolean a11y keys under the schema.
+pub const BOOL_KEYS: &[(&str, &str)] = &[
+    ("screen-reader-enabled", "screen reader"),
+    ("screen-keyboard-enabled", "screen keyboard"),
+    ("screen-magnifier-enabled", "screen magnifier"),
+    ("screen-reader", "screen reader (legacy)"),
+];
+
+/// Whether the GNOME a11y schema is available on this system.
+pub fn schema_available() -> bool {
+    Command::new(gs_bin())
+        .args(["list-schemas"])
+        .output()
+        .map(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|l| l.trim() == SCHEMA)
+        })
+        .unwrap_or(false)
+}
+
+/// Get a boolean a11y setting; errors if the schema/key is missing.
+pub fn get_enabled(key: &str) -> Result<bool, AtError> {
+    if !BOOL_KEYS.iter().any(|(k, _)| *k == key) {
+        return Err(AtError::InvalidKey(key.into()));
+    }
+    let raw = gsettings_get(key)?;
+    parse_bool(&raw).ok_or_else(|| AtError::Gsettings(format!("bad bool: {raw}")))
+}
+
+/// Set a boolean a11y setting.
+pub fn set_enabled(key: &str, enabled: bool) -> Result<(), AtError> {
+    if !BOOL_KEYS.iter().any(|(k, _)| *k == key) {
+        return Err(AtError::InvalidKey(key.into()));
+    }
+    gsettings_set(key, if enabled { "true" } else { "false" })
+}
+
+/// All known a11y toggles with current values (missing schema → empty).
+pub fn list_settings() -> Result<Vec<(String, bool)>, AtError> {
+    if !schema_available() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for (key, _) in BOOL_KEYS {
+        if let Ok(v) = get_enabled(key) {
+            out.push((key.to_string(), v));
         }
     }
+    Ok(out)
+}
 
-    pub fn add_applications(
-        &mut self,
-        item: Applications,
-    ) -> Result<(), AccessibilityApplicationsError> {
-        if item.name.trim().is_empty() {
-            return Err(AccessibilityApplicationsError::EmptyApplicationsName);
-        }
-        let id = item.id.clone();
-        if self.applicationss.contains_key(&id) {
-            return Err(AccessibilityApplicationsError::DuplicateApplications(
-                id.clone(),
-            ));
-        }
-        self.applicationss.insert(id, item);
-        Ok(())
+/// Find which AT binaries are installed. Searches PATH dirs.
+pub fn detect_tools() -> Vec<(AtTool, bool)> {
+    let mut dirs: Vec<String> = Vec::new();
+    if let Ok(custom) = std::env::var("SIGMAOS_WHICH_DIRS") {
+        dirs = custom.split(':').map(str::to_string).collect();
+    } else if let Ok(path) = std::env::var("PATH") {
+        dirs = path.split(':').map(str::to_string).collect();
     }
-
-    pub fn applications_count(&self) -> usize {
-        self.applicationss.len()
-    }
-
-    pub fn get_applications(&self, id: &str) -> Option<&Applications> {
-        self.applicationss.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), AccessibilityApplicationsError> {
-        if event.subject.trim().is_empty() {
-            return Err(AccessibilityApplicationsError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn applicationss(&self) -> impl Iterator<Item = &Applications> {
-        self.applicationss.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.applicationss.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, AccessibilityApplicationsError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(AccessibilityApplicationsError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || AccessibilityApplicationsError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_applications(Applications {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
-    }
+    AT_TOOLS
+        .iter()
+        .map(|t| {
+            let found = dirs.iter().any(|d| Path::new(d).join(t.binary).is_file());
+            (t.clone(), found)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn sample_applications(id: &str, name: &str) -> Applications {
-        Applications {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn test_parse_bool() {
+        assert_eq!(parse_bool("true"), Some(true));
+        assert_eq!(parse_bool(" false "), Some(false));
+        assert_eq!(parse_bool("yes"), None);
+    }
+
+    #[test]
+    fn test_invalid_key_rejected() {
+        assert!(matches!(
+            get_enabled("not-a-key"),
+            Err(AtError::InvalidKey(_))
+        ));
+        assert!(matches!(
+            set_enabled("bogus", true),
+            Err(AtError::InvalidKey(_))
+        ));
+    }
+
+    #[test]
+    fn test_gsettings_stub() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("sigmaos-at-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("gsettings");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nif [ \"$1\" = get ]; then echo true; exit 0; fi\nif [ \"$1\" = list-schemas ]; then echo org.gnome.desktop.a11y.applications; exit 0; fi\nexit 0\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-    }
-
-    #[test]
-    fn test_create() {
-        let m = AccessibilityApplications::new("AccessibilityApplications");
-        assert_eq!(m.name, "AccessibilityApplications");
-        assert_eq!(m.applications_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_applications() {
-        let mut m = AccessibilityApplications::new("AccessibilityApplications");
-        m.add_applications(sample_applications("a1", "Alpha"))
-            .unwrap();
-        assert_eq!(m.applications_count(), 1);
-        assert!(m.get_applications("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = AccessibilityApplications::new("AccessibilityApplications");
-        assert!(m.add_applications(sample_applications("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = AccessibilityApplications::new("AccessibilityApplications");
-        m.add_applications(sample_applications("x", "One")).unwrap();
-        assert!(m.add_applications(sample_applications("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = AccessibilityApplications::new("AccessibilityApplications");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+        std::env::set_var("SIGMAOS_GSETTINGS", &stub);
+        assert!(get_enabled("screen-reader-enabled").unwrap());
+        std::env::remove_var("SIGMAOS_GSETTINGS");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
