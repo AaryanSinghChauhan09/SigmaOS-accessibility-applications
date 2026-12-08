@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-accessibility-applications: real assistive-technology
 //! application management.
 //!

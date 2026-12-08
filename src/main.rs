@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-accessibility-applications CLI.
 //!
 //!   a11y-apps list              Show a11y settings + detected AT tools
