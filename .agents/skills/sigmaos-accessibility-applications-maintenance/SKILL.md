@@ -1,6 +1,6 @@
 ---
 name: sigmaos-accessibility-applications-maintenance
-description: Maintain SigmaOS-accessibility-applications (system): Accessibility Applications
+description: "Maintain SigmaOS-accessibility-applications (system): Accessibility Applications"
 ---
 
 # SigmaOS-accessibility-applications Maintenance & Parity Skill
