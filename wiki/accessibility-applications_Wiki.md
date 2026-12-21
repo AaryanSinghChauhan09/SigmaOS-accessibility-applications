@@ -4,7 +4,7 @@ Accessibility Applications
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-accessibility-applications`
 - **Maturity:** Implemented
 - **Language:** rust
 
