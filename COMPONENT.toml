@@ -7,7 +7,7 @@ description = "Accessibility Applications"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-accessibility-applications"]
 depends_on = []
 
 [maturity]
