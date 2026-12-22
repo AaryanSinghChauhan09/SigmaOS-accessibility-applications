@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Accessibility Applications
+- **Description:** Accessibility applications — real assistive-technology launcher and settings
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-accessibility-applications` · Version `0.1.0` · Kind `desktop_applications` · Category `Desktop Applications`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

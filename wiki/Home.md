@@ -1,10 +1,10 @@
 # SigmaOS-accessibility-applications
 
-Accessibility Applications
+Accessibility applications — real assistive-technology launcher and settings
 
 ## Overview
 
-`SigmaOS-accessibility-applications` — Accessibility Applications. It follows the fleet-wide
+`SigmaOS-accessibility-applications` — Accessibility applications — real assistive-technology launcher and settings. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 

@@ -1,6 +1,6 @@
 # SigmaOS-accessibility-applications
 
-- **Description:** Accessibility Applications
+- **Description:** Accessibility applications — real assistive-technology launcher and settings
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~346 non-empty LOC
 - **Tests:** `tests/` present

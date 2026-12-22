@@ -1,6 +1,6 @@
 # SigmaOS-accessibility-applications Component Wiki
 
-Accessibility Applications
+Accessibility applications — real assistive-technology launcher and settings
 
 ## Component contract
 
