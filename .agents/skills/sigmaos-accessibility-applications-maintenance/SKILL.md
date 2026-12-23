@@ -20,7 +20,7 @@ Use this skill whenever modifying `SigmaOS-accessibility-applications` code, tes
 | **Language** | rust |
 | **License** | GPL-3.0-or-later |
 | **Tier** | Tier 2 |
-| **Provides** | "component" |
+| **Provides** | "sigmaos-accessibility-applications" |
 | **Depends on** | None declared |
 
 ## 2. Current Status
